@@ -1,0 +1,49 @@
+config {
+  type: "table",
+  schema: constants.SILVER,
+  tags: ["silver"],
+  description: "Anúncio x dia (fuso da conta) com acumulados de vida do anúncio e os totais do conjunto no mesmo dia, base para comparar cada anúncio com o próprio leilão.",
+  bigquery: {
+    partitionBy: "date_local",
+    clusterBy: ["adset_id", "ad_id"]
+  },
+  assertions: { uniqueKey: ["ad_id", "date_local"] }
+}
+
+WITH daily AS (
+  SELECT
+    DATE(hour_start_local) AS date_local,
+    ad_id,
+    ANY_VALUE(adset_id) AS adset_id,
+    ANY_VALUE(campaign_id) AS campaign_id,
+    SUM(impressions) AS impressions,
+    SUM(clicks) AS clicks,
+    SUM(link_clicks) AS link_clicks,
+    SUM(add_to_cart) AS add_to_cart,
+    SUM(purchases) AS purchases,
+    SUM(spend) AS spend,
+    SUM(revenue) AS revenue,
+    COUNT(*) AS hours_with_delivery
+  FROM ${ref("stg_insights_hourly")}
+  GROUP BY 1, 2
+)
+
+SELECT
+  d.*,
+  a.creative_id,
+  DATE_DIFF(d.date_local, DATE(a.created_at, '${constants.ACCOUNT_TIMEZONE}'), DAY) AS ad_age_days,
+  SUM(d.impressions) OVER ad_life AS cum_impressions,
+  SUM(d.purchases) OVER ad_life AS cum_purchases,
+  SUM(d.spend) OVER ad_life AS cum_spend,
+  SUM(d.impressions) OVER adset_day AS adset_impressions,
+  SUM(d.clicks) OVER adset_day AS adset_clicks,
+  SUM(d.link_clicks) OVER adset_day AS adset_link_clicks,
+  SUM(d.purchases) OVER adset_day AS adset_purchases,
+  SUM(d.spend) OVER adset_day AS adset_spend,
+  ${constants.safeDivide("d.spend", "SUM(d.spend) OVER adset_day")} AS adset_spend_share,
+  RANK() OVER (PARTITION BY d.adset_id, d.date_local ORDER BY d.spend DESC) AS adset_spend_rank
+FROM daily AS d
+LEFT JOIN ${ref("stg_ads")} AS a USING (ad_id)
+WINDOW
+  ad_life AS (PARTITION BY d.ad_id ORDER BY d.date_local ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW),
+  adset_day AS (PARTITION BY d.adset_id, d.date_local)

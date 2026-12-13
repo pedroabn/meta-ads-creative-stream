@@ -1,0 +1,7 @@
+defaultProject: seu-projeto-gcp
+defaultLocation: us-central1
+defaultDataset: meta_ads_silver
+defaultAssertionDataset: meta_ads_assertions
+dataformCoreVersion: 3.2.1
+vars:
+  landing_bucket: seu-projeto-gcp-meta-ads-landing

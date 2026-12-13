@@ -1,0 +1,19 @@
+config {
+  type: "view",
+  schema: constants.SILVER,
+  tags: ["silver"],
+  description: "Todas as mudanças de estado dos anúncios (criação, pausa), uma linha por evento."
+}
+
+SELECT
+  JSON_VALUE(body, '$.payload.ad_id') AS ad_id,
+  JSON_VALUE(body, '$.payload.name') AS ad_name,
+  JSON_VALUE(body, '$.payload.adset_id') AS adset_id,
+  JSON_VALUE(body, '$.payload.campaign_id') AS campaign_id,
+  JSON_VALUE(body, '$.payload.creative.id') AS creative_id,
+  JSON_VALUE(body, '$.payload.status') AS status,
+  SAFE.PARSE_TIMESTAMP('%Y-%m-%dT%H:%M:%S%z', JSON_VALUE(body, '$.payload.created_time')) AS created_at,
+  SAFE.PARSE_TIMESTAMP('%Y-%m-%dT%H:%M:%S%z', JSON_VALUE(body, '$.payload.updated_time')) AS changed_at,
+  emitted_at
+FROM ${ref("stg_events")}
+WHERE event_type = 'ad'

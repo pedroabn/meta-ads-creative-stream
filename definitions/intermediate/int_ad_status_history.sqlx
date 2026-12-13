@@ -1,0 +1,20 @@
+config {
+  type: "table",
+  schema: constants.SILVER,
+  tags: ["silver"],
+  description: "Histórico de status por anúncio (SCD tipo 2): cada linha vale de valid_from até valid_to.",
+  assertions: { uniqueKey: ["ad_id", "valid_from"] }
+}
+
+WITH changes AS (
+  SELECT DISTINCT ad_id, status, changed_at
+  FROM ${ref("stg_ad_events")}
+)
+
+SELECT
+  ad_id,
+  status,
+  changed_at AS valid_from,
+  LEAD(changed_at) OVER (PARTITION BY ad_id ORDER BY changed_at) AS valid_to,
+  LEAD(changed_at) OVER (PARTITION BY ad_id ORDER BY changed_at) IS NULL AS is_current
+FROM changes

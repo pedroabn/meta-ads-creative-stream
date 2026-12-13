@@ -1,0 +1,18 @@
+config {
+  type: "operations",
+  schema: constants.BRONZE,
+  name: "ext_rejects",
+  hasOutput: true,
+  tags: ["bronze"],
+  description: "Tabela externa sobre os arquivos NDJSON que a assinatura Pub/Sub grava em gs://<bucket>/raw/rejects/. Cada linha vira uma única coluna STRING (raw) para o parse acontecer em SQL."
+}
+
+CREATE OR REPLACE EXTERNAL TABLE ${self()} (raw STRING)
+OPTIONS (
+  format = 'CSV',
+  uris = ['gs://${dataform.projectConfig.vars.landing_bucket}/${constants.RAW_REJECTS_PREFIX}*'],
+  field_delimiter = '${constants.CSV_DELIMITER}',
+  quote = '',
+  encoding = 'UTF-8',
+  max_bad_records = 0
+)

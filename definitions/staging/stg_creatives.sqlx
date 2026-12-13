@@ -1,0 +1,29 @@
+config {
+  type: "table",
+  schema: constants.SILVER,
+  tags: ["silver"],
+  description: "Criativos gerados por IA com seus atributos. O CTA vem no padrão da Meta (call_to_action_type) e é traduzido para o vocabulário do time.",
+  assertions: { uniqueKey: ["creative_id"], nonNull: ["creative_id", "formato", "gancho", "paleta", "cta"] }
+}
+
+SELECT
+  JSON_VALUE(body, '$.payload.creative_id') AS creative_id,
+  JSON_VALUE(body, '$.payload.name') AS creative_name,
+  JSON_VALUE(body, '$.payload.object_type') AS object_type,
+  JSON_VALUE(body, '$.payload.title') AS headline,
+  JSON_VALUE(body, '$.payload.call_to_action_type') AS call_to_action_type,
+  ${constants.ctaCase("JSON_VALUE(body, '$.payload.call_to_action_type')")} AS cta,
+  JSON_VALUE(body, '$.payload.ai_metadata.formato') AS formato,
+  JSON_VALUE(body, '$.payload.ai_metadata.gancho') AS gancho,
+  JSON_VALUE(body, '$.payload.ai_metadata.paleta') AS paleta,
+  IF(LAX_BOOL(body.payload.ai_metadata.tem_rosto), 'sim', 'nao') AS tem_rosto,
+  IF(LAX_BOOL(body.payload.ai_metadata.texto_na_tela), 'sim', 'nao') AS texto_na_tela,
+  LAX_INT64(body.payload.ai_metadata.duracao_s) AS duracao_s,
+  JSON_VALUE(body, '$.payload.ai_metadata.generator_model') AS generator_model,
+  JSON_VALUE(body, '$.payload.ai_metadata.prompt_id') AS prompt_id,
+  JSON_VALUE(body, '$.payload.ai_metadata.parent_creative_id') AS parent_creative_id,
+  LAX_INT64(body.payload.ai_metadata.drop_number) AS drop_number,
+  SAFE.PARSE_TIMESTAMP('%Y-%m-%dT%H:%M:%S%z', JSON_VALUE(body, '$.payload.created_time')) AS created_at
+FROM ${ref("stg_events")}
+WHERE event_type = 'creative'
+QUALIFY ROW_NUMBER() OVER (PARTITION BY JSON_VALUE(body, '$.payload.creative_id') ORDER BY emitted_at DESC) = 1

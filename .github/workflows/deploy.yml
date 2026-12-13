@@ -1,0 +1,75 @@
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "ingest/**"
+      - "generator/**"
+      - ".github/workflows/deploy.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: deploy-main
+  cancel-in-progress: false
+
+env:
+  PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
+  REGION: ${{ vars.GCP_REGION }}
+  REGISTRY: ${{ vars.GCP_REGION }}-docker.pkg.dev/${{ vars.GCP_PROJECT_ID }}/meta-ads
+  INGEST_SERVICE: meta-ads-ingest
+  GENERATOR_JOB: meta-ads-generator
+
+jobs:
+  deploy:
+    if: vars.GCP_PROJECT_ID != ''
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOYER_SA }}
+
+      - uses: google-github-actions/setup-gcloud@v3
+
+      - run: gcloud auth configure-docker "$REGION-docker.pkg.dev" --quiet
+
+      - name: Build e push da ingestão
+        run: |
+          docker build -t "$REGISTRY/ingest:$GITHUB_SHA" ingest
+          docker push "$REGISTRY/ingest:$GITHUB_SHA"
+
+      - name: Deploy do Cloud Run de ingestão
+        run: |
+          gcloud run deploy "$INGEST_SERVICE" \
+            --image "$REGISTRY/ingest:$GITHUB_SHA" \
+            --region "$REGION" \
+            --service-account "${{ vars.GCP_INGEST_SA }}" \
+            --no-allow-unauthenticated \
+            --min-instances 0 --max-instances 2 \
+            --cpu 1 --memory 512Mi --concurrency 20 --timeout 60 \
+            --set-env-vars "GCP_PROJECT_ID=$PROJECT_ID,EVENTS_TOPIC=meta-ads-events,REJECTS_TOPIC=meta-ads-rejects" \
+            --quiet
+
+      - name: Build e push do gerador
+        run: |
+          docker build -t "$REGISTRY/generator:$GITHUB_SHA" generator
+          docker push "$REGISTRY/generator:$GITHUB_SHA"
+
+      - name: Deploy do Cloud Run Job do gerador
+        run: |
+          URL=$(gcloud run services describe "$INGEST_SERVICE" --region "$REGION" --format 'value(status.url)')
+          gcloud run jobs deploy "$GENERATOR_JOB" \
+            --image "$REGISTRY/generator:$GITHUB_SHA" \
+            --region "$REGION" \
+            --service-account "${{ vars.GCP_GENERATOR_SA }}" \
+            --set-env-vars "INGEST_URL=$URL" \
+            --tasks 1 --max-retries 1 --task-timeout 30m \
+            --cpu 1 --memory 512Mi \
+            --quiet

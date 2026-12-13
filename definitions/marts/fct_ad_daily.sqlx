@@ -1,0 +1,40 @@
+config {
+  type: "table",
+  schema: constants.GOLD,
+  tags: ["gold"],
+  description: "Fato anúncio x dia com as métricas de mídia. Razões devem ser recalculadas no Looker a partir das somas (nunca média de razões).",
+  bigquery: {
+    partitionBy: "date_local",
+    clusterBy: ["adset_id", "ad_id"]
+  },
+  assertions: {
+    uniqueKey: ["ad_id", "date_local"],
+    rowConditions: ["adset_spend_share BETWEEN 0 AND 1.000001", "spend >= 0"]
+  }
+}
+
+SELECT
+  date_local,
+  ad_id,
+  adset_id,
+  campaign_id,
+  creative_id,
+  ad_age_days,
+  impressions,
+  clicks,
+  link_clicks,
+  add_to_cart,
+  purchases,
+  spend,
+  revenue,
+  cum_impressions,
+  cum_purchases,
+  adset_spend_share,
+  adset_spend_rank,
+  ${constants.safeDivide("clicks", "impressions")} AS ctr,
+  ${constants.safeDivide("spend * 1000", "impressions")} AS cpm,
+  ${constants.safeDivide("spend", "link_clicks")} AS cpc,
+  ${constants.safeDivide("purchases", "link_clicks")} AS cvr,
+  ${constants.safeDivide("spend", "purchases")} AS cpa,
+  ${constants.safeDivide("revenue", "spend")} AS roas
+FROM ${ref("int_ad_daily")}

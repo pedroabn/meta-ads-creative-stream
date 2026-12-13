@@ -1,0 +1,22 @@
+config {
+  type: "table",
+  schema: constants.SILVER,
+  tags: ["silver"],
+  description: "Estado mais recente de cada conjunto de anúncios. daily_budget vem em centavos (padrão da Marketing API).",
+  assertions: { uniqueKey: ["adset_id"], nonNull: ["adset_id", "campaign_id", "audience"] }
+}
+
+SELECT
+  JSON_VALUE(body, '$.payload.adset_id') AS adset_id,
+  JSON_VALUE(body, '$.payload.campaign_id') AS campaign_id,
+  JSON_VALUE(body, '$.payload.name') AS adset_name,
+  JSON_VALUE(body, '$.payload.targeting.audience_key') AS audience,
+  SAFE_CAST(JSON_VALUE(body, '$.payload.targeting.estimated_audience_size') AS INT64) AS estimated_audience_size,
+  SAFE_CAST(JSON_VALUE(body, '$.payload.daily_budget') AS NUMERIC) / 100 AS daily_budget,
+  JSON_VALUE(body, '$.payload.optimization_goal') AS optimization_goal,
+  JSON_VALUE(body, '$.payload.status') AS status,
+  SAFE.PARSE_TIMESTAMP('%Y-%m-%dT%H:%M:%S%z', JSON_VALUE(body, '$.payload.created_time')) AS created_at,
+  emitted_at AS updated_at
+FROM ${ref("stg_events")}
+WHERE event_type = 'adset'
+QUALIFY ROW_NUMBER() OVER (PARTITION BY JSON_VALUE(body, '$.payload.adset_id') ORDER BY emitted_at DESC) = 1

@@ -1,0 +1,44 @@
+config {
+  type: "table",
+  schema: constants.GOLD,
+  tags: ["gold", "qualidade"],
+  description: "Saúde do streaming por hora de ingestão: volume por tipo de evento, rejeitados, duplicados e latências (evento até Cloud Run, Cloud Run até BigQuery).",
+  bigquery: { partitionBy: "DATE(ingest_hour)" }
+}
+
+WITH events AS (
+  SELECT
+    TIMESTAMP_TRUNC(ingested_at, HOUR) AS ingest_hour,
+    event_type,
+    COUNT(*) AS rows_loaded,
+    COUNT(DISTINCT event_id) AS distinct_events,
+    APPROX_QUANTILES(TIMESTAMP_DIFF(ingested_at, emitted_at, SECOND), 100)[OFFSET(50)] AS p50_emit_to_ingest_s,
+    APPROX_QUANTILES(TIMESTAMP_DIFF(loaded_at, ingested_at, SECOND), 100)[OFFSET(50)] AS p50_ingest_to_bq_s,
+    APPROX_QUANTILES(TIMESTAMP_DIFF(loaded_at, ingested_at, SECOND), 100)[OFFSET(95)] AS p95_ingest_to_bq_s,
+    COUNT(DISTINCT source_file) AS files
+  FROM ${ref("brz_events")}
+  GROUP BY 1, 2
+),
+
+rejects AS (
+  SELECT
+    TIMESTAMP_TRUNC(rejected_at, HOUR) AS ingest_hour,
+    IFNULL(event_type, 'desconhecido') AS event_type,
+    COUNT(*) AS rejected
+  FROM ${ref("brz_rejects")}
+  GROUP BY 1, 2
+)
+
+SELECT
+  ingest_hour,
+  event_type,
+  IFNULL(e.rows_loaded, 0) AS rows_loaded,
+  IFNULL(e.distinct_events, 0) AS distinct_events,
+  IFNULL(e.rows_loaded, 0) - IFNULL(e.distinct_events, 0) AS duplicate_rows,
+  IFNULL(r.rejected, 0) AS rejected,
+  e.files,
+  e.p50_emit_to_ingest_s,
+  e.p50_ingest_to_bq_s,
+  e.p95_ingest_to_bq_s
+FROM events AS e
+FULL OUTER JOIN rejects AS r USING (ingest_hour, event_type)

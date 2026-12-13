@@ -1,0 +1,18 @@
+config {
+  type: "assertion",
+  tags: ["qualidade"],
+  description: "Taxa de rejeição na ingestão das últimas 24h acima do limite indica mudança de contrato na origem."
+}
+
+WITH e AS (
+  SELECT COUNT(*) AS n FROM ${ref("brz_events")}
+  WHERE ingested_at >= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 24 HOUR)
+),
+r AS (
+  SELECT COUNT(*) AS n FROM ${ref("brz_rejects")}
+  WHERE rejected_at >= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 24 HOUR)
+)
+
+SELECT e.n AS accepted, r.n AS rejected
+FROM e CROSS JOIN r
+WHERE SAFE_DIVIDE(r.n, e.n + r.n) > ${constants.MAX_REJECT_RATE}
