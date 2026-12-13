@@ -8,3 +8,9 @@ node_modules/
 .df-credentials.json
 infra/config.local.ps1
 *.log
+
+# Chaves de service account GCP - NUNCA versionar
+*.json.key
+marketing-post-streaming-*.json
+*-service-account*.json
+gcp-key*.json
