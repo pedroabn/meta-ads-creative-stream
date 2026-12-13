@@ -1,0 +1,26 @@
+config {
+  type: "table",
+  schema: constants.GOLD,
+  tags: ["gold"],
+  description: "Dimensão de criativos com a linhagem das variações geradas pela IA (criativo raiz e geração da variação).",
+  assertions: { uniqueKey: ["creative_id"] }
+}
+
+WITH RECURSIVE lineage AS (
+  SELECT creative_id, creative_id AS root_creative_id, 0 AS variant_generation
+  FROM ${ref("stg_creatives")}
+  WHERE parent_creative_id IS NULL
+  UNION ALL
+  SELECT c.creative_id, l.root_creative_id, l.variant_generation + 1
+  FROM ${ref("stg_creatives")} AS c
+  JOIN lineage AS l ON c.parent_creative_id = l.creative_id
+)
+
+SELECT
+  c.*,
+  l.root_creative_id,
+  l.variant_generation,
+  c.parent_creative_id IS NOT NULL AS is_variant,
+  CONCAT(c.formato, ' | ', c.gancho, ' | ', c.cta) AS combo_principal
+FROM ${ref("stg_creatives")} AS c
+LEFT JOIN lineage AS l USING (creative_id)

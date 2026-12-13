@@ -1,0 +1,94 @@
+config {
+  type: "table",
+  schema: constants.GOLD,
+  tags: ["gold"],
+  description: `Próxima ação por anúncio ativo, com base nos últimos ${constants.RECO_WINDOW_DAYS} dias: aguardar aprendizado, pausar por fadiga, pausar por ineficiência, escalar/variar vencedor, isolar anúncio sem entrega ou manter.`,
+  assertions: { uniqueKey: ["ad_id"] }
+}
+
+WITH bounds AS (
+  SELECT MAX(date_local) AS max_date FROM ${ref("int_ad_daily")}
+),
+
+recent AS (
+  SELECT
+    d.ad_id,
+    d.adset_id,
+    SUM(d.impressions) AS impressions_w,
+    SUM(d.clicks) AS clicks_w,
+    SUM(d.purchases) AS purchases_w,
+    SUM(d.spend) AS spend_w,
+    SUM(d.revenue) AS revenue_w
+  FROM ${ref("int_ad_daily")} AS d
+  CROSS JOIN bounds AS b
+  WHERE d.date_local > DATE_SUB(b.max_date, INTERVAL ${constants.RECO_WINDOW_DAYS} DAY)
+  GROUP BY 1, 2
+),
+
+adset AS (
+  SELECT
+    adset_id,
+    SUM(spend_w) AS adset_spend_w,
+    SUM(purchases_w) AS adset_purchases_w,
+    ${constants.safeDivide("SUM(spend_w)", "SUM(purchases_w)")} AS adset_cpa_w
+  FROM recent
+  GROUP BY adset_id
+),
+
+last_fatigue AS (
+  SELECT ad_id, ctr_index, is_fatigued
+  FROM ${ref("mart_creative_fatigue")}
+  QUALIFY ROW_NUMBER() OVER (PARTITION BY ad_id ORDER BY date_local DESC) = 1
+),
+
+scored AS (
+  SELECT
+    a.ad_id,
+    a.ad_name,
+    a.adset_id,
+    a.adset_name,
+    a.audience,
+    a.creative_id,
+    a.formato,
+    a.gancho,
+    a.cta,
+    a.combo_principal,
+    DATE_DIFF((SELECT max_date FROM bounds), DATE(a.created_at, '${constants.ACCOUNT_TIMEZONE}'), DAY) AS ad_age_days,
+    a.lifetime_purchases,
+    IFNULL(r.impressions_w, 0) AS impressions_w,
+    IFNULL(r.purchases_w, 0) AS purchases_w,
+    IFNULL(r.spend_w, 0) AS spend_w,
+    ${constants.safeDivide("r.clicks_w", "r.impressions_w")} AS ctr_w,
+    ${constants.safeDivide("r.spend_w", "r.purchases_w")} AS cpa_w,
+    ${constants.safeDivide("r.revenue_w", "r.spend_w")} AS roas_w,
+    s.adset_cpa_w,
+    ${constants.safeDivide("r.spend_w", "s.adset_spend_w")} AS spend_share_w,
+    f.ctr_index,
+    IFNULL(f.is_fatigued, FALSE) AS is_fatigued
+  FROM ${ref("dim_ad")} AS a
+  LEFT JOIN recent AS r USING (ad_id)
+  LEFT JOIN adset AS s ON s.adset_id = a.adset_id
+  LEFT JOIN last_fatigue AS f USING (ad_id)
+  WHERE a.status = 'ACTIVE'
+)
+
+SELECT
+  *,
+  CASE
+    WHEN ad_age_days < ${constants.LEARNING_MIN_AGE_DAYS} OR (lifetime_purchases < ${constants.LEARNING_MIN_PURCHASES} AND spend_share_w >= ${constants.RECO_UNDERDELIVERY_SHARE}) THEN 'AGUARDAR_APRENDIZADO'
+    WHEN is_fatigued THEN 'PAUSAR_FADIGA'
+    WHEN spend_w >= 2 * adset_cpa_w AND (purchases_w = 0 OR cpa_w > ${constants.RECO_INEFFICIENT_CPA_RATIO} * adset_cpa_w) THEN 'PAUSAR_INEFICIENTE'
+    WHEN purchases_w >= ${constants.RECO_WINNER_MIN_PURCHASES} AND cpa_w <= ${constants.RECO_WINNER_CPA_RATIO} * adset_cpa_w THEN 'ESCALAR_E_VARIAR'
+    WHEN IFNULL(spend_share_w, 0) < ${constants.RECO_UNDERDELIVERY_SHARE} THEN 'ISOLAR_SEM_ENTREGA'
+    ELSE 'MANTER'
+  END AS action,
+  CASE
+    WHEN ad_age_days < ${constants.LEARNING_MIN_AGE_DAYS} OR (lifetime_purchases < ${constants.LEARNING_MIN_PURCHASES} AND spend_share_w >= ${constants.RECO_UNDERDELIVERY_SHARE}) THEN 'Ainda em aprendizado: pouco tempo ou poucas compras para julgar.'
+    WHEN is_fatigued THEN FORMAT('CTR dos últimos 3 dias está em %.0f%% do CTR inicial. Trocar por variação nova.', 100 * ctr_index)
+    WHEN spend_w >= 2 * adset_cpa_w AND (purchases_w = 0 OR cpa_w > ${constants.RECO_INEFFICIENT_CPA_RATIO} * adset_cpa_w) THEN FORMAT('CPA de R$ %.2f contra R$ %.2f do conjunto.', IFNULL(cpa_w, spend_w), adset_cpa_w)
+    WHEN purchases_w >= ${constants.RECO_WINNER_MIN_PURCHASES} AND cpa_w <= ${constants.RECO_WINNER_CPA_RATIO} * adset_cpa_w THEN FORMAT('CPA %.0f%% abaixo do conjunto com %d compras. Pedir variações deste criativo à IA.', 100 * (1 - cpa_w / adset_cpa_w), purchases_w)
+    WHEN IFNULL(spend_share_w, 0) < ${constants.RECO_UNDERDELIVERY_SHARE} THEN 'O algoritmo quase não entrega este anúncio. Testar em conjunto próprio ou pausar para liberar espaço.'
+    ELSE 'Dentro do esperado.'
+  END AS reason,
+  (SELECT max_date FROM bounds) AS as_of_date
+FROM scored

@@ -1,0 +1,87 @@
+config {
+  type: "table",
+  schema: constants.GOLD,
+  tags: ["gold"],
+  description: `Placar de atributos dos criativos nos últimos ${constants.SCORECARD_WINDOW_DAYS} dias. Cada anúncio é comparado com o próprio conjunto no mesmo dia (mesmo público, mesmo leilão), então o lift isola o efeito do criativo do efeito de público e de calendário. Lifts com shrinkage para não premiar acaso em amostras pequenas.`,
+  assertions: { uniqueKey: ["attribute", "value"] }
+}
+
+WITH bounds AS (
+  SELECT MAX(date_local) AS max_date FROM ${ref("int_ad_daily")}
+),
+
+base AS (
+  SELECT
+    d.*,
+    c.formato,
+    c.gancho,
+    c.paleta,
+    c.cta,
+    c.tem_rosto,
+    c.texto_na_tela,
+    c.generator_model,
+    d.impressions * ${constants.safeDivide("d.adset_clicks", "d.adset_impressions")} AS expected_clicks,
+    d.impressions * ${constants.safeDivide("d.adset_purchases", "d.adset_impressions")} AS expected_purchases,
+    d.link_clicks * ${constants.safeDivide("d.adset_purchases", "d.adset_link_clicks")} AS expected_purchases_given_clicks
+  FROM ${ref("int_ad_daily")} AS d
+  CROSS JOIN bounds AS b
+  JOIN ${ref("stg_creatives")} AS c USING (creative_id)
+  WHERE d.date_local > DATE_SUB(b.max_date, INTERVAL ${constants.SCORECARD_WINDOW_DAYS} DAY)
+),
+
+long AS (
+  SELECT kv.attribute, kv.value, base.*
+  FROM base,
+  UNNEST([
+    ${constants.CREATIVE_ATTRIBUTES.map(a => `STRUCT('${a}' AS attribute, ${a} AS value)`).join(",\n    ")}
+  ]) AS kv
+),
+
+agg AS (
+  SELECT
+    attribute,
+    value,
+    COUNT(DISTINCT creative_id) AS creatives,
+    COUNT(DISTINCT ad_id) AS ads,
+    SUM(impressions) AS impressions,
+    SUM(clicks) AS clicks,
+    SUM(link_clicks) AS link_clicks,
+    SUM(purchases) AS purchases,
+    SUM(spend) AS spend,
+    SUM(revenue) AS revenue,
+    SUM(expected_clicks) AS expected_clicks,
+    SUM(expected_purchases) AS expected_purchases,
+    SUM(expected_purchases_given_clicks) AS expected_purchases_given_clicks
+  FROM long
+  GROUP BY 1, 2
+)
+
+SELECT
+  attribute,
+  value,
+  creatives,
+  ads,
+  impressions,
+  clicks,
+  link_clicks,
+  purchases,
+  spend,
+  revenue,
+  ${constants.safeDivide("clicks", "impressions")} AS ctr,
+  ${constants.safeDivide("purchases", "link_clicks")} AS cvr,
+  ${constants.safeDivide("spend", "purchases")} AS cpa,
+  ${constants.safeDivide("revenue", "spend")} AS roas,
+  ${constants.safeDivide("spend", "SUM(spend) OVER (PARTITION BY attribute)")} AS spend_share,
+  ${constants.safeDivide(`clicks + ${constants.PRIOR_EXPECTED_CLICKS}`, `expected_clicks + ${constants.PRIOR_EXPECTED_CLICKS}`)} AS ctr_lift,
+  ${constants.safeDivide(`purchases + ${constants.PRIOR_EXPECTED_PURCHASES}`, `expected_purchases_given_clicks + ${constants.PRIOR_EXPECTED_PURCHASES}`)} AS cvr_lift,
+  ${constants.safeDivide(`purchases + ${constants.PRIOR_EXPECTED_PURCHASES}`, `expected_purchases + ${constants.PRIOR_EXPECTED_PURCHASES}`)} AS purchase_lift,
+  ${constants.safeDivide("purchases - 1.645 * SQRT(purchases)", "expected_purchases")} AS purchase_lift_p05,
+  ${constants.safeDivide("purchases + 1.645 * SQRT(purchases)", "expected_purchases")} AS purchase_lift_p95,
+  CASE
+    WHEN expected_purchases >= 60 THEN 'alta'
+    WHEN expected_purchases >= 20 THEN 'media'
+    ELSE 'baixa'
+  END AS confidence,
+  RANK() OVER (PARTITION BY attribute ORDER BY ${constants.safeDivide(`purchases + ${constants.PRIOR_EXPECTED_PURCHASES}`, `expected_purchases + ${constants.PRIOR_EXPECTED_PURCHASES}`)} DESC) AS rank_in_attribute,
+  (SELECT max_date FROM bounds) AS window_end_date
+FROM agg

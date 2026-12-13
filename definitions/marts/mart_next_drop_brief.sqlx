@@ -1,0 +1,37 @@
+config {
+  type: "table",
+  schema: constants.GOLD,
+  tags: ["gold"],
+  description: "Briefing para a próxima leva de criativos da IA: por atributo, o valor a priorizar e o valor a evitar, com base no lift de compras do placar (só confiança média ou alta).",
+  assertions: { uniqueKey: ["attribute"] }
+}
+
+WITH eligible AS (
+  SELECT *
+  FROM ${ref("mart_attribute_scorecard")}
+  WHERE confidence IN ('alta', 'media')
+),
+
+ranked AS (
+  SELECT
+    attribute,
+    ARRAY_AGG(STRUCT(value, purchase_lift, ctr_lift, cvr_lift, cpa, purchases) ORDER BY purchase_lift DESC LIMIT 1)[OFFSET(0)] AS best,
+    ARRAY_AGG(STRUCT(value, purchase_lift, ctr_lift, cvr_lift, cpa, purchases) ORDER BY purchase_lift ASC LIMIT 1)[OFFSET(0)] AS worst,
+    COUNT(*) AS values_compared
+  FROM eligible
+  GROUP BY attribute
+)
+
+SELECT
+  attribute,
+  best.value AS priorizar,
+  best.purchase_lift AS priorizar_purchase_lift,
+  IF(worst.purchase_lift < 0.9, worst.value, NULL) AS evitar,
+  worst.purchase_lift AS evitar_purchase_lift,
+  values_compared,
+  CASE
+    WHEN best.purchase_lift < 1.05 THEN 'Sem diferença clara entre os valores. Manter variedade.'
+    WHEN best.ctr_lift > 1.1 AND best.cvr_lift < 0.95 THEN FORMAT("'%s' atrai cliques mas converte pior. Cuidado com isca de clique.", best.value)
+    ELSE FORMAT("'%s' gera %.0f%% mais compras que o esperado no mesmo conjunto.", best.value, 100 * (best.purchase_lift - 1))
+  END AS leitura
+FROM ranked

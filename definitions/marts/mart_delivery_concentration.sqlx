@@ -1,0 +1,65 @@
+config {
+  type: "table",
+  schema: constants.GOLD,
+  tags: ["gold"],
+  description: "O que o algoritmo está entregando: por conjunto e dia, quantos anúncios estavam ativos, quantos de fato receberam verba e quão concentrada ela ficou (top 1, top 3, HHI e número efetivo de anúncios).",
+  bigquery: { partitionBy: "date_local" },
+  assertions: {
+    uniqueKey: ["adset_id", "date_local"],
+    rowConditions: ["hhi BETWEEN 0 AND 1.000001", "top1_share <= top3_share + 0.000001", "ads_with_delivery <= ads_active"]
+  }
+}
+
+WITH days AS (
+  SELECT DISTINCT adset_id, date_local FROM ${ref("int_ad_daily")}
+),
+
+active AS (
+  SELECT
+    d.adset_id,
+    d.date_local,
+    COUNT(DISTINCT h.ad_id) AS ads_active
+  FROM days AS d
+  JOIN ${ref("stg_ads")} AS a ON a.adset_id = d.adset_id
+  JOIN ${ref("int_ad_status_history")} AS h
+    ON h.ad_id = a.ad_id
+    AND h.status = 'ACTIVE'
+    AND h.valid_from < TIMESTAMP(DATE_ADD(d.date_local, INTERVAL 1 DAY), '${constants.ACCOUNT_TIMEZONE}')
+    AND (h.valid_to IS NULL OR h.valid_to > TIMESTAMP(d.date_local, '${constants.ACCOUNT_TIMEZONE}'))
+  GROUP BY 1, 2
+),
+
+agg AS (
+  SELECT
+    adset_id,
+    date_local,
+    COUNTIF(impressions > 0) AS ads_with_delivery,
+    SUM(spend) AS spend,
+    SUM(purchases) AS purchases,
+    MAX(adset_spend_share) AS top1_share,
+    SUM(IF(adset_spend_rank <= 3, adset_spend_share, 0)) AS top3_share,
+    SUM(POW(adset_spend_share, 2)) AS hhi,
+    ${constants.safeDivide(`SUM(IF(ad_age_days < ${constants.LEARNING_MIN_AGE_DAYS}, spend, 0))`, "SUM(spend)")} AS new_ads_spend_share
+  FROM ${ref("int_ad_daily")}
+  GROUP BY 1, 2
+)
+
+SELECT
+  g.date_local,
+  g.adset_id,
+  s.adset_name,
+  s.audience,
+  GREATEST(IFNULL(a.ads_active, 0), g.ads_with_delivery) AS ads_active,
+  g.ads_with_delivery,
+  GREATEST(IFNULL(a.ads_active, 0), g.ads_with_delivery) - g.ads_with_delivery AS ads_without_delivery,
+  g.spend,
+  g.purchases,
+  ${constants.safeDivide("g.spend", "g.purchases")} AS cpa,
+  g.top1_share,
+  g.top3_share,
+  g.hhi,
+  ${constants.safeDivide("1", "g.hhi")} AS effective_ads,
+  g.new_ads_spend_share
+FROM agg AS g
+LEFT JOIN active AS a USING (adset_id, date_local)
+LEFT JOIN ${ref("stg_adsets")} AS s USING (adset_id)

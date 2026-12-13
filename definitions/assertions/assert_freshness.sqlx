@@ -1,0 +1,10 @@
+config {
+  type: "assertion",
+  tags: ["freshness"],
+  description: "Streaming parado: nenhum evento novo nas últimas horas. Rode só quando o gerador estiver agendado."
+}
+
+SELECT MAX(ingested_at) AS last_ingested_at
+FROM ${ref("brz_events")}
+HAVING MAX(ingested_at) IS NULL
+  OR MAX(ingested_at) < TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL ${constants.FRESHNESS_MAX_HOURS} HOUR)

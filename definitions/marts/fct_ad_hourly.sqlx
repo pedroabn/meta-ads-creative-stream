@@ -1,0 +1,28 @@
+config {
+  type: "table",
+  schema: constants.GOLD,
+  tags: ["gold"],
+  description: "Fato anúncio x hora, para a página de monitoramento quase em tempo real.",
+  bigquery: {
+    partitionBy: "DATE(hour_start_utc)",
+    clusterBy: ["adset_id", "ad_id"]
+  }
+}
+
+SELECT
+  hour_start_utc,
+  hour_start_local,
+  EXTRACT(HOUR FROM hour_start_local) AS hour_of_day_local,
+  ad_id,
+  adset_id,
+  campaign_id,
+  impressions,
+  clicks,
+  link_clicks,
+  add_to_cart,
+  purchases,
+  spend,
+  revenue,
+  ingested_at,
+  TIMESTAMP_DIFF(ingested_at, hour_start_utc, MINUTE) - 60 AS minutes_after_hour_close
+FROM ${ref("stg_insights_hourly")}

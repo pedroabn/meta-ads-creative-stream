@@ -1,0 +1,21 @@
+config {
+  type: "incremental",
+  schema: constants.BRONZE,
+  tags: ["bronze", "qualidade"],
+  description: "Quarentena: eventos recusados pelo Cloud Run de ingestão, com o motivo.",
+  bigquery: {
+    partitionBy: "DATE(rejected_at)"
+  }
+}
+
+SELECT
+  raw,
+  JSON_VALUE(raw, '$.event_id') AS event_id,
+  JSON_VALUE(raw, '$.raw.event_type') AS event_type,
+  ARRAY(SELECT JSON_VALUE(e) FROM UNNEST(JSON_QUERY_ARRAY(raw, '$.errors')) AS e) AS errors,
+  SAFE.TIMESTAMP(JSON_VALUE(raw, '$.rejected_at')) AS rejected_at,
+  JSON_VALUE(raw, '$.ingest_batch_id') AS ingest_batch_id,
+  _FILE_NAME AS source_file,
+  CURRENT_TIMESTAMP() AS loaded_at
+FROM ${ref("ext_rejects")}
+${when(incremental(), `WHERE _FILE_NAME NOT IN (SELECT DISTINCT source_file FROM ${self()})`)}

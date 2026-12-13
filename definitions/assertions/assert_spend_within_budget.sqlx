@@ -1,0 +1,11 @@
+config {
+  type: "assertion",
+  tags: ["silver", "qualidade"],
+  description: "Gasto diário do conjunto não pode passar de 1,5x o orçamento diário (a Meta permite até 75% acima em dias isolados; acima disso é dado errado)."
+}
+
+SELECT d.adset_id, d.date_local, SUM(d.spend) AS spend, ANY_VALUE(s.daily_budget) AS daily_budget
+FROM ${ref("int_ad_daily")} AS d
+JOIN ${ref("stg_adsets")} AS s USING (adset_id)
+GROUP BY 1, 2
+HAVING SUM(d.spend) > 1.5 * ANY_VALUE(s.daily_budget)

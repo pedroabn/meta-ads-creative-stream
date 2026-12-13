@@ -1,0 +1,56 @@
+config {
+  type: "table",
+  schema: constants.GOLD,
+  tags: ["gold"],
+  description: `Fadiga por anúncio x dia: CTR dos últimos 3 dias dividido pelo CTR de referência (primeiros ${constants.FATIGUE_BASELINE_DAYS} dias de entrega). Índice abaixo de ${constants.FATIGUE_CTR_INDEX_THRESHOLD} = fadiga.`,
+  bigquery: { partitionBy: "date_local", clusterBy: ["ad_id"] },
+  assertions: { uniqueKey: ["ad_id", "date_local"] }
+}
+
+WITH base AS (
+  SELECT
+    ad_id,
+    SUM(impressions) AS baseline_impressions,
+    ${constants.safeDivide("SUM(clicks)", "SUM(impressions)")} AS baseline_ctr
+  FROM ${ref("int_ad_daily")}
+  WHERE ad_age_days < ${constants.FATIGUE_BASELINE_DAYS}
+  GROUP BY ad_id
+),
+
+rolling AS (
+  SELECT
+    d.date_local,
+    d.ad_id,
+    d.adset_id,
+    d.ad_age_days,
+    d.impressions,
+    d.clicks,
+    d.cum_impressions,
+    SUM(d.clicks) OVER w3 AS clicks_3d,
+    SUM(d.impressions) OVER w3 AS impressions_3d
+  FROM ${ref("int_ad_daily")} AS d
+  WINDOW w3 AS (PARTITION BY d.ad_id ORDER BY UNIX_DATE(d.date_local) RANGE BETWEEN 2 PRECEDING AND CURRENT ROW)
+)
+
+SELECT
+  r.date_local,
+  r.ad_id,
+  r.adset_id,
+  da.audience,
+  da.formato,
+  da.gancho,
+  r.ad_age_days,
+  r.impressions,
+  r.clicks,
+  r.cum_impressions,
+  r.impressions_3d,
+  ${constants.safeDivide("r.clicks_3d", "r.impressions_3d")} AS ctr_3d,
+  b.baseline_ctr,
+  b.baseline_impressions >= ${constants.FATIGUE_MIN_BASELINE_IMPRESSIONS} AS has_reliable_baseline,
+  ${constants.safeDivide(constants.safeDivide("r.clicks_3d", "r.impressions_3d"), "b.baseline_ctr")} AS ctr_index,
+  b.baseline_impressions >= ${constants.FATIGUE_MIN_BASELINE_IMPRESSIONS}
+    AND r.ad_age_days >= ${constants.FATIGUE_BASELINE_DAYS}
+    AND ${constants.safeDivide(constants.safeDivide("r.clicks_3d", "r.impressions_3d"), "b.baseline_ctr")} < ${constants.FATIGUE_CTR_INDEX_THRESHOLD} AS is_fatigued
+FROM rolling AS r
+LEFT JOIN base AS b USING (ad_id)
+LEFT JOIN ${ref("dim_ad")} AS da USING (ad_id)

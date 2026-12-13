@@ -1,0 +1,10 @@
+config {
+  type: "assertion",
+  tags: ["silver", "qualidade"],
+  description: "Todo insight precisa apontar para um anúncio conhecido (integridade referencial entre fato e dimensão)."
+}
+
+SELECT DISTINCT i.ad_id
+FROM ${ref("stg_insights_hourly")} AS i
+LEFT JOIN ${ref("stg_ads")} AS a USING (ad_id)
+WHERE a.ad_id IS NULL

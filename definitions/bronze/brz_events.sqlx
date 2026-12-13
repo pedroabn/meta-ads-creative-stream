@@ -1,0 +1,31 @@
+config {
+  type: "incremental",
+  schema: constants.BRONZE,
+  tags: ["bronze"],
+  description: "Bronze append-only: uma linha por linha de arquivo na landing, carregando cada arquivo uma única vez (controle por source_file). Duplicatas e reprocessamentos são tratados no silver.",
+  bigquery: {
+    partitionBy: "DATE(ingested_at)",
+    clusterBy: ["event_type"]
+  },
+  columns: {
+    raw: "Linha original como chegou do Pub/Sub",
+    body: "raw convertido para JSON; NULL se a linha não for JSON válido",
+    source_file: "Objeto do GCS de onde a linha veio (_FILE_NAME)",
+    loaded_at: "Momento da carga no BigQuery"
+  }
+}
+
+SELECT
+  raw,
+  SAFE.PARSE_JSON(raw) AS body,
+  JSON_VALUE(raw, '$.event_id') AS event_id,
+  JSON_VALUE(raw, '$.event_type') AS event_type,
+  JSON_VALUE(raw, '$.schema_version') AS schema_version,
+  SAFE.TIMESTAMP(JSON_VALUE(raw, '$.event_ts')) AS event_ts,
+  SAFE.TIMESTAMP(JSON_VALUE(raw, '$.emitted_at')) AS emitted_at,
+  SAFE.TIMESTAMP(JSON_VALUE(raw, '$.ingested_at')) AS ingested_at,
+  JSON_VALUE(raw, '$.ingest_batch_id') AS ingest_batch_id,
+  _FILE_NAME AS source_file,
+  CURRENT_TIMESTAMP() AS loaded_at
+FROM ${ref("ext_events")}
+${when(incremental(), `WHERE _FILE_NAME NOT IN (SELECT DISTINCT source_file FROM ${self()})`)}

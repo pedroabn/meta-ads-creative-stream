@@ -1,0 +1,18 @@
+config {
+  type: "table",
+  schema: constants.SILVER,
+  tags: ["silver"],
+  description: "Estado mais recente de cada campanha.",
+  assertions: { uniqueKey: ["campaign_id"], nonNull: ["campaign_id", "campaign_name"] }
+}
+
+SELECT
+  JSON_VALUE(body, '$.payload.campaign_id') AS campaign_id,
+  JSON_VALUE(body, '$.payload.name') AS campaign_name,
+  JSON_VALUE(body, '$.payload.objective') AS objective,
+  JSON_VALUE(body, '$.payload.status') AS status,
+  SAFE.PARSE_TIMESTAMP('%Y-%m-%dT%H:%M:%S%z', JSON_VALUE(body, '$.payload.created_time')) AS created_at,
+  emitted_at AS updated_at
+FROM ${ref("stg_events")}
+WHERE event_type = 'campaign'
+QUALIFY ROW_NUMBER() OVER (PARTITION BY JSON_VALUE(body, '$.payload.campaign_id') ORDER BY emitted_at DESC) = 1

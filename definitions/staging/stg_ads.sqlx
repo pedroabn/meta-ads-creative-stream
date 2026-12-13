@@ -1,0 +1,20 @@
+config {
+  type: "table",
+  schema: constants.SILVER,
+  tags: ["silver"],
+  description: "Estado atual de cada anúncio.",
+  assertions: { uniqueKey: ["ad_id"], nonNull: ["ad_id", "adset_id", "creative_id", "status"] }
+}
+
+SELECT
+  ad_id,
+  ad_name,
+  adset_id,
+  campaign_id,
+  creative_id,
+  status,
+  created_at,
+  IF(status = 'PAUSED', changed_at, NULL) AS paused_at,
+  changed_at AS updated_at
+FROM ${ref("stg_ad_events")}
+QUALIFY ROW_NUMBER() OVER (PARTITION BY ad_id ORDER BY changed_at DESC, emitted_at DESC) = 1

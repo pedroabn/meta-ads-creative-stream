@@ -1,0 +1,61 @@
+config {
+  type: "table",
+  schema: constants.GOLD,
+  tags: ["gold"],
+  description: "Dimensão larga de anúncios: anúncio + criativo + conjunto + campanha + métricas de vida. Pensada para filtros no Looker Studio.",
+  assertions: { uniqueKey: ["ad_id"] }
+}
+
+WITH life AS (
+  SELECT
+    ad_id,
+    MIN(date_local) AS first_delivery_date,
+    MAX(date_local) AS last_delivery_date,
+    SUM(impressions) AS lifetime_impressions,
+    SUM(clicks) AS lifetime_clicks,
+    SUM(purchases) AS lifetime_purchases,
+    SUM(spend) AS lifetime_spend,
+    SUM(revenue) AS lifetime_revenue
+  FROM ${ref("int_ad_daily")}
+  GROUP BY ad_id
+)
+
+SELECT
+  a.ad_id,
+  a.ad_name,
+  a.status,
+  a.created_at,
+  a.paused_at,
+  a.adset_id,
+  s.adset_name,
+  s.audience,
+  s.daily_budget AS adset_daily_budget,
+  a.campaign_id,
+  cp.campaign_name,
+  a.creative_id,
+  c.creative_name,
+  c.formato,
+  c.gancho,
+  c.paleta,
+  c.cta,
+  c.tem_rosto,
+  c.texto_na_tela,
+  c.generator_model,
+  c.drop_number,
+  c.is_variant,
+  c.variant_generation,
+  c.combo_principal,
+  l.first_delivery_date,
+  l.last_delivery_date,
+  IFNULL(l.lifetime_impressions, 0) AS lifetime_impressions,
+  IFNULL(l.lifetime_clicks, 0) AS lifetime_clicks,
+  IFNULL(l.lifetime_purchases, 0) AS lifetime_purchases,
+  IFNULL(l.lifetime_spend, 0) AS lifetime_spend,
+  IFNULL(l.lifetime_revenue, 0) AS lifetime_revenue,
+  ${constants.safeDivide("l.lifetime_spend", "l.lifetime_purchases")} AS lifetime_cpa,
+  ${constants.safeDivide("l.lifetime_revenue", "l.lifetime_spend")} AS lifetime_roas
+FROM ${ref("stg_ads")} AS a
+LEFT JOIN ${ref("stg_adsets")} AS s USING (adset_id)
+LEFT JOIN ${ref("stg_campaigns")} AS cp ON cp.campaign_id = a.campaign_id
+LEFT JOIN ${ref("dim_creative")} AS c ON c.creative_id = a.creative_id
+LEFT JOIN life AS l ON l.ad_id = a.ad_id
